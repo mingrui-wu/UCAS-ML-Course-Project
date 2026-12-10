@@ -1,0 +1,32 @@
+pipeline: object_rgb_sam31
+video_path: ../data/venice/wtours_venice_30s.mp4
+output_dir: ../data/output/venice_sam31
+# About 5 Hz for tracking and 1 Hz for depth and pose on the 59.94 fps Venice source.
+keyframe_interval: 60
+depth:
+  method: moge_v2
+  model_path: ../ckpts/moge-2-vitl/model.pt
+  device: cuda:0
+pose:
+  method: da3_nested
+  model_path: ../ckpts/da3-nested-giant-large-1.1
+  device: cuda:0
+  image_size: 504
+captioner:
+  method: qwen2_5_vl
+  model_path: ../ckpts/qwen2.5-vl-7b-instruct
+  device: cuda:0
+  max_new_tokens: 192
+  prompt_name: object_appearance_v1
+sam31:
+  model_path: ../ckpts/sam3.1/sam3.1_multiplex.pt
+  device: cuda:0
+  frame_interval: 12
+  max_objects: 64
+  max_concepts: 8
+  discovery_frames: 5
+  # An empty list lets Qwen discover individual instances.
+  prompts: []
+fuser:
+  method: direct
+  params: {}

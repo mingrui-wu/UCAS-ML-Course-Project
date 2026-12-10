@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spatial-pipeline"
+version = "0.1.0"
+description = "Foundations for single-RGB-video spatial annotation"
+requires-python = ">=3.10"
+dependencies = ["PyYAML>=6", "av>=16", "Pillow>=11", "numpy>=1.26", "scipy>=1.11"]
+
+[project.scripts]
+spatial-qa-generate = "spatial_pipeline.qa.generate:main"
+spatial-qa-export = "spatial_pipeline.qa.llamafactory:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+depth = [
+    "moge @ git+https://github.com/microsoft/MoGe.git@0286b495230a074aadf1c76cc5c679e943e5d1c6",
+]
+pose = [
+    "torch>=2.4", "torchvision>=0.19",
+    "depth-anything-3 @ git+https://github.com/ByteDance-Seed/Depth-Anything-3.git@3d835ec1a5802d64a8b8b15f817a1ab54809bfe4",
+    "plyfile==1.1.3", "imageio-ffmpeg==0.6.0",
+]
+pose-lingbot = [
+    "torch>=2.4", "torchvision>=0.19",
+    "lingbot-map @ git+https://github.com/Robbyant/lingbot-map.git@849e690bb086103637e44b1e91878d9d43a8bf0c",
+]
+perception = ["torch>=2.4", "torchvision>=0.19", "transformers==4.57.6"]
+sam31 = [
+    "sam3 @ git+https://github.com/facebookresearch/sam3.git@931158ed160467ef343b345a2e7d6a413d61ac45",
+    "psutil==7.0.0", "einops==0.8.1", "pycocotools==2.0.10",
+    "opencv-python==4.11.0.86",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["spatial_pipeline*"]
+
+[tool.setuptools.package-data]
+spatial_pipeline = ["prompts/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

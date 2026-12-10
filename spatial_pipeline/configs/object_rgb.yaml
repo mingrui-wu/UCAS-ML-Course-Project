@@ -1,0 +1,57 @@
+pipeline: object_rgb
+
+# 本地 5 分钟测试样例；未配置输入时也可设为 null。
+video_path: ../data/test1-youtube-short/sample_5min.mp4
+
+# 每隔多少个原视频帧选取一个标注关键帧，20 是可调整的示例值。
+keyframe_interval: 20
+
+# 相对路径以本配置文件所在目录为基准；读取配置不会创建目录。
+output_dir: ../data/output
+
+# 当前仅实现 moge_v2；运行前将 model_path 改为本地权重文件路径。
+# 模型路径同样相对本配置文件解析；读取配置不加载模型或检查设备。
+depth:
+  method: moge_v2
+  model_path: null
+  device: cuda:0
+
+# DA3 Nested 的本地 HF 模型目录；独立于 MoGe，输入为采样后的关键帧。
+# 改用 lingbot_map 时填 .pt checkpoint、image_size: 518、num_scale_frames: 8，
+# 并显式选择 fuser.shared_scale；LingBot 的归一化平移不适用当前 direct 米制组合。
+pose:
+  method: da3_nested
+  model_path: null
+  device: cuda:0
+  image_size: 504
+
+# 本地 Hugging Face Qwen2.5-VL 模型目录；Prompt 名称对应包内 prompts/<名称>.txt。
+captioner:
+  method: qwen2_5_vl
+  model_path: null
+  device: cuda:0
+  max_new_tokens: 1024
+  prompt_name: object_appearance_v1
+
+# 两项路径都为本地 Hugging Face 模型目录；阈值是待实测的初始配置。
+segmenter:
+  detector_method: grounding_dino
+  mask_method: sam
+  detector_model_path: null
+  mask_model_path: null
+  device: cuda:0
+  box_threshold: 0.3
+  text_threshold: 0.25
+
+# MoGe 深度/K 与 DA3 Nested 估计米制 C2W 直接组合；不拟合或用跨模型 RMSE 门控。
+# 可显式选 shared_scale，params 为 {sample_stride: 8, max_relative_error: 0.2}。
+fuser:
+  method: direct
+  params: {}
+
+# 当前仅实现世界系质心聚类；eps 沿用旧版起始值，尚未在本视频上调参。
+# eps 与 position_world 同单位；当前是未校准验证的模型估计米制。
+association:
+  method: centroid_dbscan
+  params:
+    eps: 1.5

@@ -1,0 +1,16 @@
+pipeline: course
+input_dir: ../data/input
+output_dir: ../data/course-output
+model_root: ../ckpts
+device: cuda:0
+
+clip_duration_s: 30
+tracking_fps: 5
+geometry_fps: 1
+max_instance_prompts: 8
+discovery_frames: 5
+
+qa:
+  enabled_tasks: [T1, T2, T3, T4]
+  max_samples_per_task: {T1: 100, T2: 100, T3: 100, T4: 100}
+  seed: 0

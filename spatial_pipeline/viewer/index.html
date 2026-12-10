@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Spatial Pipeline Result Viewer</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #17202a; background: #f4f6f8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { padding: 14px 20px; background: #17202a; color: #fff; }
+    h1 { margin: 0; font-size: 18px; }
+    #summary { margin-top: 4px; color: #c9d3dc; font-size: 13px; }
+    #error { display: none; margin: 12px 20px 0; padding: 10px; border: 1px solid #b3261e; background: #ffdad6; color: #410002; white-space: pre-wrap; }
+    #controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 12px 20px; background: #fff; border-bottom: 1px solid #d8dde3; }
+    label { font-size: 14px; }
+    button, select, input { font: inherit; }
+    button { cursor: pointer; }
+    #frame-select { min-width: 180px; }
+    #mask-opacity { vertical-align: middle; }
+    #timestamp { color: #475569; font-variant-numeric: tabular-nums; }
+    #preview-mode { color: #475569; font-size: 13px; }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 16px; padding: 16px 20px; }
+    #stage { min-width: 0; }
+    #canvas-wrap { background: #111827; display: flex; align-items: center; justify-content: center; min-height: 260px; overflow: hidden; }
+    #image-canvas { display: block; max-width: 100%; height: auto; }
+    #frame-message { margin: 8px 0 0; min-height: 20px; color: #475569; font-size: 13px; }
+    #retry-frame { display: none; margin: 4px 0 0; }
+    #retry-images { display: none; margin-top: 6px; }
+    #side-panel { display: grid; gap: 16px; align-content: start; }
+    section { background: #fff; border: 1px solid #d8dde3; border-radius: 5px; padding: 12px; }
+    h2 { margin: 0 0 9px; font-size: 15px; }
+    h3 { margin: 12px 0 6px; font-size: 14px; }
+    .empty { color: #64748b; font-size: 13px; }
+    .observation, .member { width: 100%; text-align: left; margin: 5px 0; padding: 7px; border: 1px solid #d8dde3; background: #fff; border-radius: 4px; }
+    .observation:hover, .member:hover { background: #f1f5f9; }
+    .selected { border-width: 2px; border-color: #d97706 !important; background: #fffbeb; }
+    .color-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: baseline; }
+    .small { display: block; margin-top: 3px; font-size: 12px; color: #475569; overflow-wrap: anywhere; }
+    .coordinates { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    #object-list { max-height: 260px; overflow: auto; }
+    #members { max-height: 500px; overflow: auto; }
+    .member { display: grid; grid-template-columns: 88px 1fr; gap: 8px; align-items: start; }
+    .member img { width: 88px; height: 66px; object-fit: contain; background: #1f2937; }
+    .member-content { min-width: 0; }
+    #phrases { margin: 0; padding-left: 20px; font-size: 13px; }
+    #detail { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+    .geometry { margin: 0; font-size: 12px; color: #475569; white-space: pre-wrap; }
+    @media (max-width: 950px) { main { grid-template-columns: 1fr; } #side-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 650px) { main { padding: 12px; } #side-panel { grid-template-columns: 1fr; } #controls { padding: 10px 12px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Spatial Pipeline Result Viewer</h1>
+    <div id="summary">Loading metadata…</div>
+  </header>
+  <div id="error" role="alert"></div>
+  <div id="controls">
+    <button id="previous-frame" type="button" aria-label="Previous frame">Previous</button>
+    <label>Frame <select id="frame-select" aria-label="Current frame"></select></label>
+    <button id="next-frame" type="button" aria-label="Next frame">Next</button>
+    <span id="timestamp">PTS: —</span>
+    <label><input id="show-boxes" type="checkbox" checked> Show boxes</label>
+    <label><input id="show-masks" type="checkbox" checked> Show masks</label>
+    <label>Mask opacity <input id="mask-opacity" type="range" min="0" max="1" value="0.4" step="0.05"></label>
+    <label><input id="original-png" type="checkbox"> Original PNG (lossless, slower)</label>
+    <span id="preview-mode">JPEG preview (lossy)</span>
+  </div>
+  <main>
+    <div id="stage">
+      <div id="canvas-wrap"><canvas id="image-canvas" aria-label="Annotated current frame"></canvas></div>
+      <div id="frame-message"></div>
+      <button id="retry-frame" type="button">Retry frame</button>
+      <section>
+        <h2>Current-frame observations</h2>
+        <div id="observations"></div>
+        <h3>Discovered phrases</h3>
+        <ul id="phrases"></ul>
+      </section>
+    </div>
+    <aside id="side-panel">
+      <section>
+        <h2>Objects</h2>
+        <label>Selected object <select id="object-select" aria-label="Selected object"><option value="">All objects</option></select></label>
+        <div id="object-list"></div>
+      </section>
+      <section>
+        <h2>Selected object members</h2>
+        <div id="members" class="empty">Select an object to inspect its observations.</div>
+        <button id="retry-images" type="button">Retry images</button>
+      </section>
+      <section>
+        <h2>Observation detail</h2>
+        <div id="detail" class="empty">Select an observation.</div>
+        <h3>Geometry meaning</h3>
+        <pre id="geometry" class="geometry"></pre>
+      </section>
+    </aside>
+  </main>
+  <script>
+  (() => {
+    "use strict";
+    const $ = (id) => document.getElementById(id);
+    const dom = {
+      error: $("error"), summary: $("summary"), frameSelect: $("frame-select"),
+      previous: $("previous-frame"), next: $("next-frame"), timestamp: $("timestamp"),
+      showBoxes: $("show-boxes"), showMasks: $("show-masks"), opacity: $("mask-opacity"),
+      originalPng: $("original-png"), previewMode: $("preview-mode"),
+      canvas: $("image-canvas"), frameMessage: $("frame-message"), observations: $("observations"),
+      retry: $("retry-frame"),
+      phrases: $("phrases"), objectSelect: $("object-select"), objectList: $("object-list"),
+      members: $("members"), retryImages: $("retry-images"), detail: $("detail"), geometry: $("geometry")
+    };
+    const context = dom.canvas.getContext("2d");
+    const state = { metadata: null, frames: [], frameById: new Map(), observationsById: new Map(),
+      observationsByFrame: new Map(), objectById: new Map(), objectForObservation: new Map(),
+      currentFrameId: null, selectedObjectId: "", selectedObservationId: "", renderRequest: 0,
+      frameImageCache: new Map(), frameController: null, thumbnailObserver: null,
+      thumbnailController: null, thumbnailQueue: [], thumbnailRunning: 0, thumbnailGeneration: 0,
+      frameReady: false, pendingThumbnailCards: [] };
+
+    function showError(message) {
+      dom.error.textContent = message;
+      dom.error.style.display = "block";
+    }
+    function clearError() { dom.error.textContent = ""; dom.error.style.display = "none"; }
+    async function request(url, options) {
+      const response = await fetch(url, options);
+      if (!response.ok) {
+        let message = response.status + " " + response.statusText;
+        try { const body = await response.json(); message = body.error || message; } catch (_) { /* non-JSON failure */ }
+        throw new Error(message);
+      }
+      return response;
+    }
+    function formatBytes(value) {
+      if (!Number.isFinite(value)) return "";
+      return value < 1024 * 1024 ? Math.round(value / 1024) + " KiB" : (value / (1024 * 1024)).toFixed(1) + " MiB";
+    }
+    async function fetchBlob(url, signal, onProgress) {
+      signal.throwIfAborted();
+      const timeout = new AbortController();
+      const onAbort = () => timeout.abort(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      const timer = setTimeout(() => timeout.abort(new Error("Timed out after 30 seconds")), 30000);
+      try {
+        const response = await request(url, { signal: timeout.signal });
+        const total = Number(response.headers.get("content-length"));
+        if (!response.body) return response.blob();
+        const reader = response.body.getReader(); const chunks = []; let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value); received += value.byteLength;
+          if (onProgress) onProgress(received, total);
+        }
+        if (onProgress) onProgress(received, total);
+        return new Blob(chunks, { type: response.headers.get("content-type") || "application/octet-stream" });
+      } catch (error) {
+        if (timeout.signal.aborted && !signal.aborted && error.name === "AbortError") throw new Error("Timed out after 30 seconds");
+        throw error;
+      } finally {
+        clearTimeout(timer); signal.removeEventListener("abort", onAbort);
+      }
+    }
+    function ensureFrameController() {
+      if (!state.frameController) state.frameController = new AbortController();
+      return state.frameController;
+    }
+    function loadImage(url, progress) {
+      const cached = state.frameImageCache.get(url);
+      if (cached) {
+        cached.onProgress = progress;
+        return cached.promise;
+      }
+      const controller = ensureFrameController();
+      const entry = { bitmap: null, promise: null, controller, onProgress: progress };
+      entry.promise = fetchBlob(url, controller.signal, (received, total) => {
+        if (entry.onProgress) entry.onProgress(received, total);
+      })
+        .then((blob) => createImageBitmap(blob))
+        .then((bitmap) => {
+          if (controller.signal.aborted || state.frameImageCache.get(url) !== entry) {
+            bitmap.close();
+            throw new DOMException("Frame request was cancelled", "AbortError");
+          }
+          entry.bitmap = bitmap;
+          return bitmap;
+        })
+        .catch((error) => { if (state.frameImageCache.get(url) === entry) state.frameImageCache.delete(url); throw error; });
+      state.frameImageCache.set(url, entry);
+      return entry.promise;
+    }
+    function releaseFrameImages() {
+      if (state.frameController) state.frameController.abort();
+      state.frameController = null;
+      state.frameImageCache.forEach((entry) => { if (entry.bitmap) entry.bitmap.close(); });
+      state.frameImageCache.clear();
+    }
+    function colorFor(objectId) {
+      let hash = 0;
+      for (const char of objectId) hash = ((hash << 5) - hash + char.charCodeAt(0)) | 0;
+      const hue = (Math.abs(hash) % 360 * 137.508) % 360;
+      return `hsl(${hue} 72% 48%)`;
+    }
+    function objectIdFor(observation) {
+      const objectId = state.objectForObservation.get(observation.observation_id);
+      if (!objectId) throw new Error(`Missing Object ID for observation ${observation.observation_id}`);
+      return objectId;
+    }
+    function formatPosition(position) {
+      if (position === null) return "No valid 3D position";
+      return "[" + position.map((value) => Number(value).toFixed(3)).join(", ") + "]";
+    }
+    function frameIndex() { return state.frames.findIndex((frame) => frame.frame_id === state.currentFrameId); }
+    function setText(element, value) { element.textContent = value; }
+
+    function buildIndexes(metadata) {
+      if (metadata.schema_version !== 1 || !Array.isArray(metadata.frames) || !Array.isArray(metadata.observations) || !Array.isArray(metadata.objects)) {
+        throw new Error("Unsupported metadata: expected schema_version 1 with frames, observations, and objects.");
+      }
+      state.metadata = metadata;
+      state.frames = metadata.frames.slice().sort((a, b) => a.frame_id - b.frame_id);
+      state.frames.forEach((frame) => state.frameById.set(frame.frame_id, frame));
+      metadata.observations.forEach((observation) => {
+        if (!state.frameById.has(observation.frame_id)) throw new Error(`Observation ${observation.observation_id} refers to a missing frame.`);
+        if (!Array.isArray(observation.box_xyxy) || observation.box_xyxy.length !== 4 || !observation.box_xyxy.every(Number.isFinite)) throw new Error(`Observation ${observation.observation_id} has an invalid box.`);
+        if (observation.position_world !== null && (!Array.isArray(observation.position_world) || observation.position_world.length !== 3 || !observation.position_world.every(Number.isFinite))) throw new Error(`Observation ${observation.observation_id} has an invalid world position.`);
+        state.observationsById.set(observation.observation_id, observation);
+        const observations = state.observationsByFrame.get(observation.frame_id) || [];
+        observations.push(observation);
+        state.observationsByFrame.set(observation.frame_id, observations);
+      });
+      metadata.objects.forEach((object) => {
+        state.objectById.set(object.object_id, object);
+        object.observation_ids.forEach((observationId) => {
+          if (!state.observationsById.has(observationId)) throw new Error(`Object ${object.object_id} refers to missing observation ${observationId}.`);
+          if (state.objectForObservation.has(observationId)) throw new Error(`Observation ${observationId} belongs to more than one Object ID.`);
+          state.objectForObservation.set(observationId, object.object_id);
+        });
+      });
+      metadata.observations.forEach(objectIdFor);
+      state.currentFrameId = state.frames.length ? state.frames[0].frame_id : null;
+    }
+
+    function populateControls() {
+      dom.frameSelect.replaceChildren();
+      dom.objectSelect.replaceChildren(new Option("All objects", ""));
+      state.frames.forEach((frame) => dom.frameSelect.add(new Option(`Frame ${frame.frame_id} — ${Number(frame.timestamp_s).toFixed(3)} s`, String(frame.frame_id))));
+      state.metadata.objects.forEach((object) => dom.objectSelect.add(new Option(`${object.semantic_concept ? object.semantic_concept + " · " : ""}${object.object_id} (${object.observation_ids.length})`, object.object_id)));
+      setText(dom.summary, `${state.metadata.pipeline || "unknown pipeline"} · ${state.frames.length} frames · ${state.metadata.observations.length} observations · ${state.metadata.objects.length} Object IDs`);
+      const geometry = state.metadata.geometry || {};
+      setText(dom.geometry, Object.entries(geometry).map(([key, value]) => `${key}: ${value}`).join("\n"));
+    }
+
+    function makeObservationButton(observation) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "observation" + (observation.observation_id === state.selectedObservationId ? " selected" : "");
+      const objectId = objectIdFor(observation);
+      const dot = document.createElement("span"); dot.className = "color-dot"; dot.style.backgroundColor = colorFor(objectId);
+      const title = document.createElement("strong"); title.append(dot, document.createTextNode(`${objectId} · ${observation.phrase}`));
+      const small = document.createElement("span"); small.className = "small coordinates"; small.textContent = `${observation.observation_id} · ${formatPosition(observation.position_world)}`;
+      button.append(title, small);
+      button.addEventListener("click", () => selectObservation(observation.observation_id, false));
+      return button;
+    }
+    function renderFrameLists() {
+      const frame = state.frameById.get(state.currentFrameId);
+      const observations = state.observationsByFrame.get(state.currentFrameId) || [];
+      dom.observations.replaceChildren();
+      if (!observations.length) dom.observations.append(makeEmpty("No observations in this frame."));
+      observations.forEach((observation) => dom.observations.append(makeObservationButton(observation)));
+      dom.phrases.replaceChildren();
+      const phrases = frame && Array.isArray(frame.phrases) ? frame.phrases : [];
+      if (!phrases.length) dom.phrases.append(makeEmpty("No discovered phrases.", "li"));
+      phrases.forEach((phrase) => { const item = document.createElement("li"); item.textContent = phrase; dom.phrases.append(item); });
+      dom.timestamp.textContent = frame ? `PTS: ${Number(frame.timestamp_s).toFixed(6)} s` : "PTS: —";
+      dom.frameSelect.value = state.currentFrameId === null ? "" : String(state.currentFrameId);
+      dom.previous.disabled = frameIndex() <= 0;
+      dom.next.disabled = frameIndex() < 0 || frameIndex() >= state.frames.length - 1;
+    }
+    function makeEmpty(text, tag = "div") { const node = document.createElement(tag); node.className = "empty"; node.textContent = text; return node; }
+
+    function renderObjectList() {
+      dom.objectList.replaceChildren();
+      if (!state.metadata.objects.length) { dom.objectList.append(makeEmpty("No Object IDs in this result.")); return; }
+      state.metadata.objects.forEach((object) => {
+        const button = document.createElement("button"); button.type = "button";
+        button.className = "observation" + (object.object_id === state.selectedObjectId ? " selected" : "");
+        const dot = document.createElement("span"); dot.className = "color-dot"; dot.style.backgroundColor = colorFor(object.object_id);
+        const name = document.createElement("strong"); name.append(dot, document.createTextNode(object.semantic_concept ? object.semantic_concept + " · " + object.object_id : object.object_id));
+        const count = document.createElement("span"); count.className = "small"; count.textContent = `${object.observation_ids.length} observations`;
+        button.append(name, count); button.addEventListener("click", () => selectObject(object.object_id, true));
+        dom.objectList.append(button);
+      });
+      dom.objectSelect.value = state.selectedObjectId;
+    }
+
+    function cancelThumbnails() {
+      if (state.thumbnailObserver) state.thumbnailObserver.disconnect();
+      if (state.thumbnailController) state.thumbnailController.abort();
+      state.thumbnailController = null; state.thumbnailQueue = []; state.pendingThumbnailCards = []; state.thumbnailGeneration += 1;
+      dom.retryImages.style.display = "none";
+      dom.members.querySelectorAll("img[data-object-url]").forEach((image) => URL.revokeObjectURL(image.dataset.objectUrl));
+    }
+    function runThumbnailQueue() {
+      while (state.frameReady && state.thumbnailRunning < 2 && state.thumbnailQueue.length) {
+        const job = state.thumbnailQueue.shift(); state.thumbnailRunning += 1;
+        const image = job.card.querySelector("img");
+        fetchBlob("/thumbnails/" + encodeURIComponent(job.member.observation_id) + ".jpg", job.controller.signal)
+          .then(async (blob) => {
+            if (job.generation !== state.thumbnailGeneration || !job.card.isConnected) return;
+            const objectUrl = URL.createObjectURL(blob);
+            image.src = objectUrl;
+            try { await image.decode(); } catch (error) { URL.revokeObjectURL(objectUrl); throw new Error("Could not decode thumbnail"); }
+            if (job.generation !== state.thumbnailGeneration || !job.card.isConnected) { URL.revokeObjectURL(objectUrl); return; }
+            image.dataset.objectUrl = objectUrl; image.alt = "Crop for " + job.member.observation_id;
+            job.card.dataset.thumbnailLoaded = "true";
+            delete job.card.dataset.thumbnailLoading;
+          })
+          .catch((error) => {
+            if (job.generation !== state.thumbnailGeneration || !job.card.isConnected || error.name === "AbortError") return;
+            delete job.card.dataset.thumbnailLoading;
+            image.alt = "Thumbnail error: " + error.message; image.title = image.alt;
+            dom.retryImages.style.display = "inline-block";
+          })
+          .finally(() => { state.thumbnailRunning -= 1; runThumbnailQueue(); });
+      }
+    }
+    function enqueueMemberThumbnail(card, member) {
+      if (card.dataset.thumbnailLoaded || card.dataset.thumbnailLoading) return;
+      card.dataset.thumbnailLoading = "true";
+      if (!state.thumbnailController) state.thumbnailController = new AbortController();
+      state.thumbnailQueue.push({ card, member, controller: state.thumbnailController, generation: state.thumbnailGeneration });
+      runThumbnailQueue();
+    }
+    function loadMemberThumbnail(card, member) {
+      if (!state.frameReady) { state.pendingThumbnailCards.push({ card, member }); return; }
+      enqueueMemberThumbnail(card, member);
+    }
+    function loadPendingThumbnails() {
+      const pending = state.pendingThumbnailCards; state.pendingThumbnailCards = [];
+      pending.forEach(({ card, member }) => enqueueMemberThumbnail(card, member));
+    }
+    function renderMembers() {
+      if (dom.members.dataset.objectId === state.selectedObjectId) {
+        dom.members.querySelectorAll(".member").forEach((card) => {
+          card.classList.toggle("selected", card.memberObservation.observation_id === state.selectedObservationId);
+        });
+        return;
+      }
+      cancelThumbnails();
+      dom.members.dataset.objectId = state.selectedObjectId;
+      dom.members.replaceChildren();
+      const object = state.objectById.get(state.selectedObjectId);
+      if (!object) { dom.members.className = "empty"; dom.members.textContent = "Select an object to inspect its observations."; return; }
+      dom.members.className = "";
+      const members = object.observation_ids.map((id) => {
+        const member = state.observationsById.get(id);
+        if (!member) throw new Error(`Object ${object.object_id} refers to missing observation ${id}.`);
+        if (!state.frameById.has(member.frame_id)) throw new Error(`Observation ${id} refers to missing frame ${member.frame_id}.`);
+        return member;
+      }).sort((a, b) => a.frame_id - b.frame_id || a.observation_id.localeCompare(b.observation_id));
+      if (!members.length) { dom.members.append(makeEmpty("This Object ID has no accessible observations.")); return; }
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          observer.unobserve(entry.target);
+          loadMemberThumbnail(entry.target, entry.target.memberObservation);
+        });
+      }, { root: dom.members, rootMargin: "80px" });
+      state.thumbnailObserver = observer;
+      members.forEach((member) => {
+        const button = document.createElement("button"); button.type = "button";
+        button.className = "member" + (member.observation_id === state.selectedObservationId ? " selected" : "");
+        button.memberObservation = member;
+        const image = document.createElement("img"); image.alt = `Loading crop for ${member.observation_id}`;
+        const content = document.createElement("span"); content.className = "member-content";
+        const title = document.createElement("strong"); title.textContent = `Frame ${member.frame_id}: ${member.phrase}`;
+        const coordinate = document.createElement("span"); coordinate.className = "small coordinates"; coordinate.textContent = formatPosition(member.position_world);
+        content.append(title, coordinate); button.append(image, content);
+        button.addEventListener("click", () => selectObservation(member.observation_id, true));
+        dom.members.append(button);
+        observer.observe(button);
+      });
+    }
+    function renderDetail() {
+      const observation = state.observationsById.get(state.selectedObservationId);
+      dom.detail.replaceChildren();
+      if (!observation) { dom.detail.className = "empty"; dom.detail.textContent = "Select an observation."; return; }
+      dom.detail.className = "";
+      const fields = [
+        ["Observation", observation.observation_id], ["Object", objectIdFor(observation)], ["Frame", observation.frame_id],
+        ["Phrase", observation.phrase], ["Box", JSON.stringify(observation.box_xyxy)], ["World position", observation.position_world === null ? "No valid 3D position" : JSON.stringify(observation.position_world)]
+      ];
+      fields.forEach(([name, value]) => { const row = document.createElement("div"); const label = document.createElement("strong"); label.textContent = `${name}: `; row.append(label, document.createTextNode(String(value))); dom.detail.append(row); });
+    }
+
+    async function renderCanvas() {
+      const requestId = ++state.renderRequest;
+      state.frameReady = false;
+      dom.retry.style.display = "none";
+      clearError();
+      const frame = state.frameById.get(state.currentFrameId);
+      renderFrameLists();
+      if (!frame) {
+        context.clearRect(0, 0, dom.canvas.width, dom.canvas.height);
+        dom.canvas.setAttribute("aria-busy", "false"); dom.canvas.dataset.state = "empty";
+        dom.frameMessage.textContent = "No frames in this result.";
+        return;
+      }
+      context.clearRect(0, 0, dom.canvas.width, dom.canvas.height);
+      dom.canvas.setAttribute("aria-busy", "true");
+      dom.canvas.dataset.state = "loading";
+      const extension = dom.originalPng.checked ? "png" : "jpg";
+      dom.previewMode.textContent = dom.originalPng.checked ? "Original PNG (lossless)" : "JPEG preview (lossy)";
+      dom.frameMessage.textContent = "Loading " + (dom.originalPng.checked ? "original PNG" : "JPEG preview") + " for frame " + frame.frame_id + "…";
+      try {
+        const image = await loadImage("/frames/" + encodeURIComponent(frame.frame_id) + "." + extension, (received, total) => {
+          if (requestId !== state.renderRequest) return;
+          const progress = total > 0 ? formatBytes(received) + " / " + formatBytes(total) : formatBytes(received);
+          dom.frameMessage.textContent = "Loading frame " + frame.frame_id + "… " + progress;
+        });
+        if (requestId !== state.renderRequest) return;
+        dom.canvas.width = image.width; dom.canvas.height = image.height;
+        context.clearRect(0, 0, dom.canvas.width, dom.canvas.height);
+        context.drawImage(image, 0, 0);
+        const observations = state.observationsByFrame.get(frame.frame_id) || [];
+        dom.frameMessage.textContent = dom.showMasks.checked ? "Preview ready. Loading masks (0/" + observations.length + ")…" : "Preview ready.";
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        if (requestId !== state.renderRequest) return;
+        if (dom.showMasks.checked) await drawMasks(observations, requestId);
+        if (requestId !== state.renderRequest) return;
+        if (dom.showBoxes.checked) drawBoxes(observations);
+        dom.canvas.setAttribute("aria-busy", "false");
+        dom.canvas.dataset.state = "ready";
+        state.frameReady = true;
+        loadPendingThumbnails();
+        runThumbnailQueue();
+        renderFrameLists();
+        const selectedHere = state.selectedObjectId && observations.some((item) => objectIdFor(item) === state.selectedObjectId);
+        dom.frameMessage.textContent = (dom.originalPng.checked ? "Original PNG ready." : "JPEG preview ready.") +
+          (state.selectedObjectId && !selectedHere ? " Selected " + state.selectedObjectId + " has no observation in this frame." : "");
+      } catch (error) {
+        if (requestId === state.renderRequest) {
+          dom.canvas.setAttribute("aria-busy", "false");
+          dom.canvas.dataset.state = "error";
+          dom.frameMessage.textContent = `Could not load frame ${frame.frame_id}.`;
+          dom.retry.style.display = "inline-block";
+          showError(`Frame ${frame.frame_id}: ${error.message}`);
+        }
+      }
+    }
+    function isFocused(observation) {
+      if (state.selectedObservationId) return observation.observation_id === state.selectedObservationId;
+      return !state.selectedObjectId || objectIdFor(observation) === state.selectedObjectId;
+    }
+    async function drawMasks(observations, requestId) {
+      let completed = 0;
+      const masks = await Promise.all(observations.map(async (observation) => {
+        const image = await loadImage("/masks/" + encodeURIComponent(observation.observation_id) + ".png");
+        completed += 1;
+        if (requestId === state.renderRequest) dom.frameMessage.textContent = "Preview ready. Loading masks (" + completed + "/" + observations.length + ")…";
+        return { observation, image };
+      }));
+      if (requestId !== state.renderRequest) return;
+      const alpha = Number(dom.opacity.value);
+      masks.forEach(({observation, image}) => {
+        const tint = document.createElement("canvas");
+        tint.width = dom.canvas.width; tint.height = dom.canvas.height;
+        const tintContext = tint.getContext("2d");
+        tintContext.drawImage(image, 0, 0, tint.width, tint.height);
+        tintContext.globalCompositeOperation = "source-in";
+        tintContext.fillStyle = colorFor(objectIdFor(observation));
+        tintContext.fillRect(0, 0, tint.width, tint.height);
+        context.save(); context.globalAlpha = alpha * (isFocused(observation) ? 1 : 0.2); context.drawImage(tint, 0, 0); context.restore();
+      });
+    }
+    function drawBoxes(observations) {
+      observations.forEach((observation) => {
+        const [x1, y1, x2, y2] = observation.box_xyxy || [];
+        if (![x1, y1, x2, y2].every(Number.isFinite)) return;
+        const selected = observation.observation_id === state.selectedObservationId;
+        context.save(); context.strokeStyle = selected ? "#f59e0b" : colorFor(objectIdFor(observation));
+        context.globalAlpha = isFocused(observation) ? 1 : 0.25;
+        context.lineWidth = selected ? 5 : 3; context.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        context.font = "22px sans-serif";
+        const label = `${objectIdFor(observation)} · ${observation.phrase}`;
+        const labelWidth = Math.min(context.measureText(label).width + 12, dom.canvas.width);
+        const labelX = Math.max(0, Math.min(x1, dom.canvas.width - labelWidth));
+        const labelY = Math.max(0, y1 - 30);
+        context.fillStyle = "rgba(17, 24, 39, 0.85)";
+        context.fillRect(labelX, labelY, labelWidth, 28);
+        context.fillStyle = "#fff";
+        context.fillText(label, labelX + 6, labelY + 22, labelWidth - 12);
+        context.restore();
+      });
+    }
+    function selectObject(objectId, jumpToFirst) {
+      state.frameReady = false;
+      state.selectedObjectId = objectId;
+      state.selectedObservationId = "";
+      const object = state.objectById.get(objectId);
+      if (object && jumpToFirst && object.observation_ids.length) {
+        const observation = state.observationsById.get(object.observation_ids[0]);
+        if (observation) setCurrentFrame(observation.frame_id);
+      }
+      if (!object) state.selectedObservationId = "";
+      renderObjectList(); renderMembers(); renderDetail(); renderCanvas();
+    }
+    function selectObservation(observationId, jumpFrame) {
+      const observation = state.observationsById.get(observationId); if (!observation) return;
+      state.selectedObservationId = observationId; state.selectedObjectId = objectIdFor(observation);
+      state.frameReady = false;
+      if (jumpFrame || observation.frame_id !== state.currentFrameId) setCurrentFrame(observation.frame_id);
+      renderObjectList(); renderMembers(); renderDetail(); renderCanvas();
+    }
+    function selectFrame(frameId) {
+      state.frameReady = false; setCurrentFrame(Number(frameId)); state.selectedObservationId = "";
+      renderMembers(); renderDetail(); renderCanvas();
+    }
+    function setCurrentFrame(frameId) {
+      if (state.currentFrameId === frameId) return;
+      releaseFrameImages();
+      state.currentFrameId = frameId;
+    }
+    function installEvents() {
+      dom.frameSelect.addEventListener("change", () => selectFrame(dom.frameSelect.value));
+      dom.previous.addEventListener("click", () => { const index = frameIndex(); if (index > 0) selectFrame(state.frames[index - 1].frame_id); });
+      dom.next.addEventListener("click", () => { const index = frameIndex(); if (index >= 0 && index < state.frames.length - 1) selectFrame(state.frames[index + 1].frame_id); });
+      dom.retry.addEventListener("click", () => { releaseFrameImages(); renderCanvas(); });
+      dom.objectSelect.addEventListener("change", () => selectObject(dom.objectSelect.value, Boolean(dom.objectSelect.value)));
+      [dom.showBoxes, dom.showMasks, dom.opacity].forEach((control) => control.addEventListener("input", renderCanvas));
+      dom.originalPng.addEventListener("input", () => { releaseFrameImages(); renderCanvas(); });
+      dom.retryImages.addEventListener("click", () => {
+        delete dom.members.dataset.objectId;
+        renderMembers();
+      });
+    }
+    async function initialise() {
+      try {
+        const response = await request("/metadata.json");
+        buildIndexes(await response.json()); populateControls(); installEvents(); renderObjectList(); renderMembers(); renderDetail(); renderCanvas();
+      } catch (error) { setText(dom.summary, "Could not load result metadata."); showError(error.message); }
+    }
+    initialise();
+  })();
+  </script>
+</body>
+</html>

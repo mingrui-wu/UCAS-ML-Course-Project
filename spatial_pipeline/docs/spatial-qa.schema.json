@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Spatial QA v1",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["id", "video_path", "task", "question", "answer", "answer_type", "metadata"],
+    "properties": {
+      "id": {"type": "string", "minLength": 1},
+      "video_path": {
+        "type": "string",
+        "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\\\:\\u0000]+(?<!/)$"
+      },
+      "task": {"enum": ["T1", "T2", "T3", "T4"]},
+      "question": {"type": "string", "minLength": 1, "not": {"pattern": "<video>"}},
+      "answer": {"type": "string", "minLength": 1},
+      "answer_type": {"enum": ["numeric", "categorical"]},
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "frame_ids": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+          "timestamps_s": {"type": "array", "items": {"type": "number", "minimum": 0}},
+          "object_ids": {"type": "array", "items": {"type": "string"}},
+          "value": {"type": "number", "minimum": 0},
+          "unit": {"const": "m"},
+          "angle_deg": {"type": "number", "minimum": -180, "maximum": 180}
+        }
+      }
+    },
+    "allOf": [
+      {
+        "if": {"properties": {"task": {"const": "T1"}}},
+        "then": {"properties": {
+          "answer": {"pattern": "^[0-9]+(?:\\.[0-9]+)?$"},
+          "answer_type": {"const": "numeric"}
+        }},
+        "else": {"properties": {"answer_type": {"const": "categorical"}}}
+      },
+      {
+        "if": {"properties": {"task": {"const": "T2"}}},
+        "then": {"properties": {"answer": {"enum": ["front-left", "front-right", "back-left", "back-right"]}}}
+      },
+      {
+        "if": {"properties": {"task": {"const": "T3"}}},
+        "then": {"properties": {"answer": {"enum": ["forward", "backward", "left", "right"]}}}
+      },
+      {
+        "if": {"properties": {"task": {"const": "T4"}}},
+        "then": {"properties": {"answer": {"enum": ["straight", "left turn", "right turn", "u-turn"]}}}
+      }
+    ]
+  }
+}
