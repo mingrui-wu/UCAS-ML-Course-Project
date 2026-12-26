@@ -4,7 +4,9 @@ import argparse
 import json
 import math
 import os
+from collections import Counter
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import av
 import numpy as np
@@ -28,6 +30,8 @@ def prepare_video(processor, path):
     frames = []
     timestamps = []
     with av.open(str(path)) as container:
+        if not container.streams.video:
+            raise ValueError(f"{path}: no video stream found.")
         stream = container.streams.video[0]
         stream.thread_count = 2
         duration = float((stream.duration or 0) * stream.time_base)
@@ -102,6 +106,10 @@ def prepare_batch(processor, rows, cache):
     inputs = processor.tokenizer(
         texts, padding=True, add_special_tokens=False, return_tensors="pt"
     )
+    # Newer Qwen processors use modality IDs to build 3D video positions.
+    if "mm_token_type_ids" in processor.model_input_names:
+        types = processor.create_mm_token_type_ids(inputs["input_ids"].tolist())
+        inputs["mm_token_type_ids"] = torch.tensor(types, dtype=torch.long)
     inputs["pixel_values_videos"] = torch.cat(pixels)
     inputs["video_grid_thw"] = torch.stack(grids)
     inputs["second_per_grid_ts"] = list(seconds)
@@ -192,16 +200,31 @@ def main():
         if path.is_absolute() or ".." in path.parts or not (args.data / path).is_file():
             parser.error(f"{row['id']}: invalid or missing video {path}.")
 
+    counts = Counter(row["task"] for row in rows)
+    videos = {row["video_path"] for row in rows}
+    print(f"Loaded {len(rows)} questions from {len(videos)} videos.")
+    print(" | ".join(f"{task}: {counts[task]}" for task in sorted(counts)), flush=True)
+
     mode = "lora" if args.adapter else "base"
-    folder = Path(os.environ.get("OUTPUT_DIR", "results")) / mode
-    folder.mkdir(parents=True, exist_ok=True)
-    output = folder / "predictions.jsonl"
-    metrics = folder / "metrics.json"
-    if output.exists() or metrics.exists():
-        parser.error(f"Results already exist in {folder}. Choose a new OUTPUT_DIR.")
-    predictions = predict(model_dir, args.adapter, args.data, rows, output)
-    scores = score(items, predictions)
-    metrics.write_text(json.dumps(scores, indent=2) + "\n", encoding="utf-8")
+    root = Path(os.environ.get("OUTPUT_DIR", "results"))
+    folder = root / mode
+    if folder.exists():
+        parser.error(
+            f"Results directory already exists: {folder}. Choose a new OUTPUT_DIR."
+        )
+    root.mkdir(parents=True, exist_ok=True)
+    # Publish both files together only after inference and scoring succeed.
+    with TemporaryDirectory(dir=root, prefix=f".{mode}-") as tmp:
+        pending = Path(tmp)
+        predictions = predict(
+            model_dir, args.adapter, args.data, rows, pending / "predictions.jsonl"
+        )
+        scores = score(items, predictions)
+        (pending / "metrics.json").write_text(
+            json.dumps(scores, indent=2) + "\n", encoding="utf-8"
+        )
+        pending.rename(folder)
+
     for name, value in scores.items():
         print(f"{name}: {value:.1%}")
 
